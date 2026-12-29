@@ -107,6 +107,9 @@ A package is a directory of `packages/`, named as the package is:
   `platform.engineering`, and its version is written out, on a line like
   `version = semver.Version("1.2.3")`: `scripts/due.sh` reads that line. A version is a
   [semantic version](https://semver.org) without build metadata.
+  - Its `originator` is who wrote the software: the upstream's own domain where it has one, as
+    `uutils.github.io` and `redox-os.org`, and otherwise where it is published from, as
+    `github.com/ducaale`. A domain is not made up for an upstream that has none.
 - `build.sh`, which is run as `build.sh OS ARCH DIST WORK` with `VERSION` in the environment, and
   lays out in `DIST` what goes into the package, as it is in a tree: `DIST/bin/tool` becomes
   `bin/tool`. `WORK` is an empty directory for it to use. `scripts/lib.sh` has what the others
@@ -115,7 +118,9 @@ A package is a directory of `packages/`, named as the package is:
 
 Take the program from its authors' release when they release one for the platform, linked
 statically on Linux, and build it when they do not. Put the licence of the software in
-`share/licenses/<name>/`. Do not put a program in `bin/` under a name the system already uses.
+`share/licenses/<name>/`. Do not put a program in `bin/` under a name the system already uses,
+unless taking that name is what the package is for, as it is for `coreutils`: and then say so
+where the package is described.
 
 A package that is added is due, since it was not there at the last release: the next run of the
 Release workflow publishes it.

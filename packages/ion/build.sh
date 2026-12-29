@@ -12,15 +12,19 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/lib.sh
 . "$here/../../scripts/lib.sh"
 
-# the commit of https://gitlab.redox-os.org/redox-os/ion that is built
+# The commit of https://gitlab.redox-os.org/redox-os/ion that is built. It
+# is fetched from Redox's mirror of it at GitHub: their own GitLab refuses
+# what GitHub's runners ask of it. Which commit it is is checked whichever it
+# comes from, since a commit is named by what is in it.
 COMMIT=18a62a16329a59a4a12a542f4211eb1ecad83a91
+SOURCE=https://github.com/redox-os/ion.git
 
 os="$1" arch="$2" dist="$3" work="$4"
 native "$os" "$arch"
 target="$(rust_target "$os" "$arch")"
 
 src="$work/src"
-checkout https://gitlab.redox-os.org/redox-os/ion.git "$COMMIT" "$src"
+checkout "$SOURCE" "$COMMIT" "$src"
 
 # the version is Ion's own: see the Opkgfile
 crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$src/Cargo.toml" | head -n 1)"

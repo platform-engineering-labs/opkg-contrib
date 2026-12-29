@@ -1,0 +1,6 @@
+.DS_Store
+.idea/
+/work/
+/dist/
+/out/
+*.opkg

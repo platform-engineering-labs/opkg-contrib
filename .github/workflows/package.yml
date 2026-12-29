@@ -1,0 +1,96 @@
+name: Package
+
+# Builds packages, each for one platform, on a machine of that platform, and
+# keeps them as the run's artifacts. The CI and Release workflows call it with
+# the builds that scripts/due.sh selected. It publishes nothing.
+#
+# One build that fails does not stop the others.
+on:
+  workflow_call:
+    inputs:
+      builds:
+        description: "The builds, as the JSON array scripts/due.sh --json prints: each a name, a version and a platform"
+        required: true
+        type: string
+      sign:
+        description: "Sign the packages with the publisher's key"
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      OPS_PKG_CRT:
+        required: false
+      OPS_PKG_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  # the Orbital repository `ops` is installed from
+  HUB: https://hub.platform.engineering/ops/platform.engineering/pel
+
+jobs:
+  package:
+    name: ${{ matrix.build.name }} ${{ matrix.build.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(inputs.builds) }}
+    # Linux programs are linked statically, so the age of the machine's C
+    # library does not matter to them
+    runs-on: ${{ fromJSON('{"linux-x8664":"ubuntu-22.04","linux-arm64":"ubuntu-22.04-arm","darwin-arm64":"macos-latest"}')[matrix.build.platform] }}
+    env:
+      NAME: ${{ matrix.build.name }}
+      VERSION: ${{ matrix.build.version }}
+      PLATFORM: ${{ matrix.build.platform }}
+    steps:
+      - uses: actions/checkout@v7
+      # for what is built from source and has C in it
+      - name: musl
+        if: startsWith(matrix.build.platform, 'linux-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - uses: platform-engineering-labs/setup-orbital@v0
+        with:
+          treefile: |
+            repositories {
+              new {
+                address = "${{ env.HUB }}"
+                channels { "stable" }
+              }
+            }
+
+            packages {
+              "platform.engineering/orbital"
+            }
+      # What is packaged is other people's, and building it runs their build
+      # scripts: the signing key is not in this step's environment.
+      - name: Build
+        run: scripts/package.sh "$NAME" "$PLATFORM"
+      - name: Sign
+        if: inputs.sign
+        env:
+          OPS_PKG_CRT: ${{ secrets.OPS_PKG_CRT }}
+          OPS_PKG_KEY: ${{ secrets.OPS_PKG_KEY }}
+        run: |
+          set -euo pipefail
+          ops keypair import --env OPS_PKG_CRT OPS_PKG_KEY
+          archive=$(ls out/"$NAME@${VERSION}"_*-"$PLATFORM".opkg)
+          ops opkg sign "$archive"
+          ops opkg info "$archive"
+          # whole, and signed by a key the publisher's DNS vouches for
+          ops opkg validate "$archive"
+      - name: The signing key is not left behind
+        if: always() && inputs.sign
+        run: rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/orbital"
+      - name: One package was built
+        run: test "$(ls out/*.opkg | wc -l)" -eq 1
+      - uses: actions/upload-artifact@v7
+        with:
+          # _ is in no package's name, so one package's artifacts can be told
+          # from those of another whose name begins the same
+          name: opkg_${{ matrix.build.name }}_${{ matrix.build.platform }}
+          path: out/*.opkg
+          if-no-files-found: error

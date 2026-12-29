@@ -1,0 +1,20 @@
+amends "orbital:/opkg.pkl"
+
+import "pkl:semver"
+
+// The Ion shell, as an Orbital package, built from source. See build.sh.
+//
+// Ion has had no release since 2017: it is developed on its master branch,
+// which calls itself 1.0.0-alpha, and that is the version here. The commit
+// that is built is in build.sh.
+//
+// A package is released when its version changes, so a newer commit of the
+// same version is not: changing the commit alone publishes nothing.
+
+name = "ion"
+version = semver.Version("1.0.0-alpha")
+publisher = "platform.engineering"
+originator = "redox-os.org"
+license = "MIT"
+summary = "ion - the Ion shell"
+description = "A modern system shell with a simple, yet powerful, syntax, written in Rust for Redox OS. It is a pre-release: its authors have not released 1.0.0"

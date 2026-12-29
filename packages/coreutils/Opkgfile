@@ -1,0 +1,19 @@
+amends "orbital:/opkg.pkl"
+
+import "pkl:semver"
+
+// The uutils coreutils, as an Orbital package: one program, bin/coreutils,
+// that is every utility, and a link to it for each under its own name. See
+// build.sh for what is built and what is downloaded.
+//
+// The version is that of uutils/coreutils. To package a new one, change it
+// here, put the SHA-256 of that version's Linux archives in sources.sha256,
+// and the commit of its tag in build.sh.
+
+name = "coreutils"
+version = semver.Version("0.13.0")
+publisher = "platform.engineering"
+originator = "uutils.github.io"
+license = "MIT"
+summary = "coreutils - the GNU coreutils, rewritten in Rust, by uutils"
+description = "A cross-platform reimplementation of the GNU coreutils in Rust. Each utility is installed under its own name, as ls and cat: with the tree's bin directory ahead of the system's on PATH, these are the ones that run"

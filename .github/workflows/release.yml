@@ -1,0 +1,187 @@
+name: Release
+
+# Builds, signs and publishes every package that is due a release, and no
+# other, and tags the commit it did so from: one release and one tag for a
+# run, whatever the number of packages. Started by hand: Actions -> Release
+# -> Run workflow.
+#
+# A package is due when the version in its Opkgfile is not the version it had
+# at the last release's tag, or it was not there then. scripts/due.sh decides
+# it, and names the tag: release-20261229.1, the day and which release of it.
+#
+# The tag says that everything up to it is released, so it is created last,
+# and a release is all or nothing:
+#
+#   - every package that is due is built for every platform it has, and
+#     signed, before any is published. If one build fails, nothing is
+#     published and nothing is tagged;
+#   - the tag is pushed once every package is published, and the GitHub
+#     release that holds them is created after it;
+#   - a run that fails leaves no tag, so the next run takes the same packages
+#     again. A package the failed run did publish is then published again, as
+#     a newer build of the same version.
+#
+# With nothing due, the run succeeds and does nothing. With "dry run",
+# everything due is built and signed, and kept as the run's artifacts:
+# nothing is published, tagged or released.
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "The channel of the Orbital repository the packages are published to"
+        required: true
+        default: stable
+        type: string
+      dry_run:
+        description: "Dry run: build and sign, and publish nothing"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # the Orbital repository the packages are published to: where it is read,
+  # and where it is written
+  REPOSITORY: https://hub.platform.engineering/ops/platform.engineering/pel
+  REPOSITORY_PUBLISH: s3://hub.platform.engineering/ops/platform.engineering/pel
+
+jobs:
+  # What is due. Nothing is built unless every check here passes.
+  due:
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.due.outputs.packages }}
+      builds: ${{ steps.due.outputs.builds }}
+      count: ${{ steps.due.outputs.count }}
+    steps:
+      - name: Releases are cut from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::run this workflow from the main branch, not ${{ github.ref_name }}"
+          exit 1
+      # with every tag: the last release's is what says what is due
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: scripts/due.sh does what it says
+        run: scripts/test-due.sh
+      - name: The packages that are due
+        id: due
+        run: |
+          set -euo pipefail
+          json=$(scripts/due.sh --json)
+          {
+            echo "packages=$(jq -c .packages <<< "$json")"
+            echo "builds=$(jq -c .builds <<< "$json")"
+            echo "count=$(jq '.packages | length' <<< "$json")"
+          } >> "$GITHUB_OUTPUT"
+          {
+            jq -r '"### Due a release, since \(if .since == "" then "the beginning" else "`" + .since + "`" end)\n"' <<< "$json"
+            jq -r '.packages[] | "- `\(.name)` \(.version), for \(.platforms | join(", "))"' <<< "$json"
+            jq -e '.packages | length > 0' <<< "$json" > /dev/null || echo "Nothing: no package's version has changed."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Each package that is due, for each of its platforms, built and signed.
+  package:
+    needs: due
+    if: needs.due.outputs.count != '0'
+    uses: ./.github/workflows/package.yml
+    with:
+      builds: ${{ needs.due.outputs.builds }}
+      sign: true
+    secrets:
+      OPS_PKG_CRT: ${{ secrets.OPS_PKG_CRT }}
+      OPS_PKG_KEY: ${{ secrets.OPS_PKG_KEY }}
+
+  # Every package that is due, published; then the tag; then the release.
+  # It does not run unless every build of the job before it succeeded.
+  publish:
+    needs: [due, package]
+    if: ${{ !inputs.dry_run && needs.due.outputs.count != '0' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the tag and the release
+      id-token: write # to assume the AWS role through OIDC
+    env:
+      PACKAGES: ${{ needs.due.outputs.packages }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # this job run again, after a tag it pushed, has nothing left to do
+      - name: What is due is what was built
+        run: |
+          set -euo pipefail
+          if [ "$(scripts/due.sh --json | jq -c .packages)" != "$PACKAGES" ]; then
+            echo "::error::what is due is no longer what this run built: a release was tagged since. Start a new run"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: opkg_*
+          path: out
+          merge-multiple: true
+      - name: Every package was built for every platform it has
+        run: |
+          set -euo pipefail
+          jq -r '.[] | .name as $name | .version as $version | .platforms[] | "\($name) \($version) \(.)"' <<< "$PACKAGES" > "$RUNNER_TEMP/wanted"
+          while read -r name version platform; do
+            if [ "$(find out -name "$name@${version}_*-$platform.opkg" | wc -l)" -ne 1 ]; then
+              echo "::error::$name $version was not built for $platform"
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/wanted"
+          test "$(find out -type f | wc -l)" -eq "$(wc -l < "$RUNNER_TEMP/wanted")"
+      # a tree whose repository says where it is published to
+      - uses: platform-engineering-labs/setup-orbital@v0
+        with:
+          treefile: |
+            repositories {
+              new {
+                address = "${{ env.REPOSITORY }}"
+                publish = "${{ env.REPOSITORY_PUBLISH }}"
+                channels { "stable" }
+              }
+            }
+
+            packages {
+              "platform.engineering/orbital"
+            }
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_RELEASE_REGION }}
+      - name: Publish the packages
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          ops publish out/*.opkg --channel "$CHANNEL"
+          ops repo verify
+      # The tag is what says these versions are released, so it is pushed as
+      # soon as they are published, and before the release that shows them.
+      - name: Tag
+        id: tag
+        run: |
+          set -euo pipefail
+          tag=$(scripts/due.sh --next-tag)
+          git push origin "$GITHUB_SHA:refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Release
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Published to the Orbital repository \`platform.engineering/pel\`:"
+            echo
+            jq -r '.[] | "- `platform.engineering/\(.name)` \(.version), for \(.platforms | join(", "))"' <<< "$PACKAGES"
+          } > "$RUNNER_TEMP/notes"
+          gh release create "$TAG" out/*.opkg --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes"

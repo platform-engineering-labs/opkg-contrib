@@ -1,0 +1,82 @@
+name: CI
+
+# Checks every package's Opkgfile and the scripts, and builds the packages
+# that a change touches, for every platform they have. Nothing is signed or
+# published.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # the Orbital repository `ops` is installed from
+  HUB: https://hub.platform.engineering/ops/platform.engineering/pel
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      builds: ${{ steps.changed.outputs.builds }}
+      count: ${{ steps.changed.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: The scripts are sound
+        run: shellcheck --severity=warning scripts/*.sh packages/*/build.sh
+      - name: scripts/due.sh does what it says
+        run: scripts/test-due.sh
+      - uses: platform-engineering-labs/setup-orbital@v0
+        with:
+          treefile: |
+            repositories {
+              new {
+                address = "${{ env.HUB }}"
+                channels { "stable" }
+              }
+            }
+
+            packages {
+              "platform.engineering/orbital"
+            }
+      - name: Every Opkgfile is one ops takes
+        run: scripts/check.sh
+      - name: The packages that changed
+        id: changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          # a branch that is new, or pushed over, has no commit to compare with
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            json=$(scripts/due.sh --json --changed "$BASE")
+          else
+            json=$(scripts/due.sh --json --all)
+          fi
+          {
+            echo "builds=$(jq -c .builds <<< "$json")"
+            echo "count=$(jq '.builds | length' <<< "$json")"
+          } >> "$GITHUB_OUTPUT"
+          jq -r '.builds[] | "\(.name) \(.version) \(.platform)"' <<< "$json"
+      # what the next release would publish, were it cut from here
+      - name: The packages that are due a release
+        run: |
+          {
+            echo "### Due at the next release"
+            echo
+            scripts/due.sh | sed -e 's/^\([^ ]*\) \([^ ]*\) .*/- `\1` \2/'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  package:
+    needs: check
+    if: needs.check.outputs.count != '0'
+    uses: ./.github/workflows/package.yml
+    with:
+      builds: ${{ needs.check.outputs.builds }}

@@ -1,0 +1,17 @@
+amends "orbital:/opkg.pkl"
+
+import "pkl:semver"
+
+// xh, as an Orbital package. The program is the one its authors release:
+// nothing is built here. See build.sh.
+//
+// The version is xh's. To package a new one, change it here and put the
+// SHA-256 of that version's archives in sources.sha256.
+
+name = "xh"
+version = semver.Version("0.26.3")
+publisher = "platform.engineering"
+originator = "github.com/ducaale"
+license = "MIT"
+summary = "xh - friendly and fast tool for sending HTTP requests"
+description = "An HTTP client that reimplements as much as possible of HTTPie's excellent design, with a focus on improved performance"

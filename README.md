@@ -108,7 +108,7 @@ A package is a directory of `packages/`, named as the package is:
   `version = semver.Version("1.2.3")`: `scripts/due.sh` reads that line. A version is a
   [semantic version](https://semver.org) without build metadata.
   - Its `originator` is who wrote the software: the upstream's own domain where it has one, as
-    `uutils.github.io` and `redox-os.org`, and otherwise where it is published from, as
+    `uutils.org` and `redox-os.org`, and otherwise where it is published from, as
     `github.com/ducaale`. A domain is not made up for an upstream that has none.
 - `build.sh`, which is run as `build.sh OS ARCH DIST WORK` with `VERSION` in the environment, and
   lays out in `DIST` what goes into the package, as it is in a tree: `DIST/bin/tool` becomes
